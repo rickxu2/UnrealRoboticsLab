@@ -250,4 +250,12 @@ public:
 private:
     TArray<FPhysicsCallback> PreStepCallbacks;
     TArray<FPhysicsCallback> PostStepCallbacks;
+
+    /** Physics-thread iteration copies, refreshed from the master arrays under
+     *  CallbackMutex only when bCallbacksDirty is set. The async loop iterates
+     *  these (never the master arrays), so a concurrent or re-entrant
+     *  registration can never realloc the array being walked. */
+    TArray<FPhysicsCallback> PreStepCallbacksSnapshot;
+    TArray<FPhysicsCallback> PostStepCallbacksSnapshot;
+    std::atomic<bool> bCallbacksDirty{ true };
 };

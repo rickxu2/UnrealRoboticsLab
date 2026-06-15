@@ -391,7 +391,17 @@ void UMjPhysicsEngine::RunMujocoAsync()
                     }
                 }
 
-                for (const FPhysicsCallback& Cb : PreStepCallbacks)
+                // Refresh the iteration snapshots from the master arrays only when
+                // a (de)registration happened. We then iterate the snapshots, never
+                // the master arrays, so a registration from the game thread can never
+                // realloc the array mid-iteration (that crashed the physics thread).
+                if (bCallbacksDirty.exchange(false))
+                {
+                    PreStepCallbacksSnapshot = PreStepCallbacks;
+                    PostStepCallbacksSnapshot = PostStepCallbacks;
+                }
+
+                for (const FPhysicsCallback& Cb : PreStepCallbacksSnapshot)
                 {
                     Cb(m_model, m_data);
                 }
@@ -409,7 +419,7 @@ void UMjPhysicsEngine::RunMujocoAsync()
                         mj_step(m_model, m_data);
                 }
 
-                for (const FPhysicsCallback& Cb : PostStepCallbacks)
+                for (const FPhysicsCallback& Cb : PostStepCallbacksSnapshot)
                 {
                     Cb(m_model, m_data);
                 }
@@ -594,16 +604,24 @@ void UMjPhysicsEngine::RestoreSnapshot(UMjSimulationState* Snapshot)
 
 void UMjPhysicsEngine::RegisterPreStepCallback(FPhysicsCallback Callback)
 {
+    // Lock so concurrent registration from the game thread is serialized with the
+    // physics loop's snapshot refresh; the dirty flag triggers that refresh.
+    FScopeLock Lock(&CallbackMutex);
     PreStepCallbacks.Add(MoveTemp(Callback));
+    bCallbacksDirty = true;
 }
 
 void UMjPhysicsEngine::RegisterPostStepCallback(FPhysicsCallback Callback)
 {
+    FScopeLock Lock(&CallbackMutex);
     PostStepCallbacks.Add(MoveTemp(Callback));
+    bCallbacksDirty = true;
 }
 
 void UMjPhysicsEngine::ClearCallbacks()
 {
+    FScopeLock Lock(&CallbackMutex);
     PreStepCallbacks.Empty();
     PostStepCallbacks.Empty();
+    bCallbacksDirty = true;
 }
